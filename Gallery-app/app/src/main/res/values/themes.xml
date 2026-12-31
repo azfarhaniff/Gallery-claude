@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Gallery" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+    </style>
+    <color name="bg">#121212</color>
+    <color name="icon_bg">#39485A</color>
+</resources>
