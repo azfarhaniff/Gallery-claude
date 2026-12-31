@@ -3,9 +3,11 @@ package com.azfar.gallery.ui
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -13,6 +15,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -23,7 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Pick { DATE, ROTATION, FOLDER_STYLE, ACTIONS, EXCLUDED }
+private enum class Pick { DATE, ROTATION, FOLDER_STYLE, ACTIONS, EXCLUDED, PLAYERS, PICKER }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,8 +94,8 @@ fun SettingsScreen(vm: GalleryViewModel, onNeedAccess: () -> Unit) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
             Section("General", first = true)
             Entry("Change date and time format", s.dateFormat.pattern) { pick = Pick.DATE }
-            Entry("Manage excluded folders") { pick = Pick.EXCLUDED }
-            Check("Show hidden items", s.showHidden) {
+            Entry("Manage hidden folders") { pick = Pick.EXCLUDED }
+            Check("Always show .nomedia and dot files", s.showHidden) {
                 if (it && !vm.ops.allowed()) onNeedAccess() else vm.setShowHidden(it)
             }
             Check("Show all files instead of folders on the main screen", s.allFiles) {
@@ -99,6 +103,12 @@ fun SettingsScreen(vm: GalleryViewModel, onNeedAccess: () -> Unit) {
             }
 
             Section("Videos")
+            Check("Open videos with another app (VLC, MX Player…)", s.otherVideoPlayer) {
+                vm.update { copy(otherVideoPlayer = it) }
+            }
+            if (s.otherVideoPlayer) {
+                Entry("App for each video format", "${s.players.size} remembered") { pick = Pick.PLAYERS }
+            }
             Check("Play videos automatically", s.autoplay) { vm.update { copy(autoplay = it) } }
             Check("Remember last video playback position", s.rememberPosition) {
                 vm.update { copy(rememberPosition = it) }
@@ -160,6 +170,9 @@ fun SettingsScreen(vm: GalleryViewModel, onNeedAccess: () -> Unit) {
             }
 
             Section("File operations")
+            Entry("Copy / Move folder picker", if (s.visualPicker) "Folders with thumbnails" else "Simple list") {
+                pick = Pick.PICKER
+            }
             Check("Delete empty folders after deleting their content", s.deleteEmptyFolders) {
                 vm.update { copy(deleteEmptyFolders = it) }
             }
@@ -231,11 +244,11 @@ fun SettingsScreen(vm: GalleryViewModel, onNeedAccess: () -> Unit) {
         )
         Pick.EXCLUDED -> AlertDialog(
             onDismissRequest = close,
-            title = { Text("Excluded folders") },
+            title = { Text("Hidden folders") },
             confirmButton = { TextButton(onClick = close) { Text("Done") } },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (s.excluded.isEmpty()) Text("None. Long-press a folder and choose Exclude folder.")
+                    if (s.excluded.isEmpty()) Text("None. Long-press a folder and choose Hide folder.")
                     s.excluded.forEach { key ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(key.substringAfter('\u0000'), Modifier.weight(1f))
@@ -245,35 +258,60 @@ fun SettingsScreen(vm: GalleryViewModel, onNeedAccess: () -> Unit) {
                 }
             },
         )
+        Pick.PICKER -> ChoiceDialog(
+            "Copy / Move folder picker", listOf(true, false), s.visualPicker,
+            { if (it) "Folders with thumbnails" else "Simple list" }, close,
+        ) { vm.update { copy(visualPicker = it) } }
+        Pick.PLAYERS -> AlertDialog(
+            onDismissRequest = close,
+            title = { Text("App for each format") },
+            confirmButton = { TextButton(onClick = close) { Text("Done") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (s.players.isEmpty()) Text("Nothing yet. Open a video and choose an app.")
+                    s.players.forEach { (format, app) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${format.substringAfter('/')}: ${appName(app, context)}", Modifier.weight(1f))
+                            TextButton({ vm.update { copy(players = players - format) } }) { Text("Change") }
+                        }
+                    }
+                }
+            },
+        )
         null -> Unit
     }
 }
 
+private fun Modifier.row(onClick: () -> Unit) = fillMaxWidth()
+    .padding(horizontal = 12.dp, vertical = 2.dp)
+    .clip(RoundedCornerShape(12.dp))
+    .background(RowColor)
+    .clickable(onClick = onClick)
+    .padding(horizontal = 16.dp)
+
 @Composable
 private fun Section(title: String, first: Boolean = false) {
-    if (!first) HorizontalDivider(color = Color(0xFF3A3B42))
     Text(
-        title.uppercase(),
-        Modifier.padding(start = 24.dp, top = 24.dp, bottom = 8.dp),
+        title,
+        Modifier.padding(start = 24.dp, top = if (first) 16.dp else 28.dp, bottom = 8.dp),
         color = Accent,
+        fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.titleMedium,
     )
 }
 
 @Composable
 private fun Entry(title: String, value: String? = null, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 18.dp)) {
-        Text(title)
-        if (value != null) Text(value, color = Color(0xFFAAAAAF), style = MaterialTheme.typography.bodyMedium)
+    Column(Modifier.row(onClick).padding(vertical = 16.dp)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        if (value != null) Text(value, color = Accent, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
 @Composable
 private fun Check(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(horizontal = 24.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, Modifier.weight(1f).padding(end = 16.dp))
-        Checkbox(checked, onCheckedChange = onChange)
+    Row(Modifier.row { onChange(!checked) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).padding(end = 16.dp), style = MaterialTheme.typography.bodyLarge)
+        Switch(checked, onCheckedChange = onChange)
     }
 }

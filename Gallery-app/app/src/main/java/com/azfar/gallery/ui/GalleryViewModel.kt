@@ -16,6 +16,7 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
@@ -71,7 +72,14 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     private var hiddenJob: Job? = null
 
     private val view = combine(settings, favorites, hidden, tempExcluded, ::View)
-    private val indexed = dao.all().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1)
+    private val indexed = dao.all().safely().shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 1)
+
+    /** A failed database read is retried, never allowed to crash the app. */
+    private fun <T> Flow<T>.safely(): Flow<T> = retryWhen { cause, attempt ->
+        Log.e("GalleryData", "read failed", cause)
+        delay(500)
+        attempt < 3
+    }.catch { error.value = "Couldn't read the library." }
 
     private fun kinds(filter: MediaFilter) = when (filter) {
         MediaFilter.ALL -> listOf(0, 1)
@@ -80,10 +88,10 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val rows = settings.map { kinds(it.filter) }.distinctUntilChanged()
-        .flatMapLatest { dao.folders(it) }
+        .flatMapLatest { dao.folders(it).safely() }
 
     /** null until the database has answered. */
-    val folders: StateFlow<List<Folder>?> = combine(rows, indexed, view, search) { rows, all, v, query ->
+    val allFolders: StateFlow<List<Folder>?> = combine(rows, indexed, view) { rows, all, v ->
         val s = v.settings
         val byKey = LinkedHashMap<String, Folder>()
         rows.forEach {
@@ -101,27 +109,38 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         var list = byKey.values.toList()
         if (!v.showExcluded) list = list.filterNot { s.excluded.excludes(it.key) }
         list = list.sortedBy(s.folderSort, s.folderDescending)
-        val favorite = all.filter { it.favoriteKey in v.favorites && it.kind in kinds(s.filter) }
+        val favorite = all.filter {
+            it.favoriteKey in v.favorites && it.kind in kinds(s.filter) &&
+                (v.showExcluded || !s.excluded.excludes(it.folderKey))
+        }
         if (favorite.isNotEmpty()) {
             val cover = favorite.first()
             list = listOf(
                 Folder(VIRTUAL, FAVORITES, favorite.size, cover.contentUri, cover.dateModified, favorite.sumOf { it.size })
             ) + list
         }
-        if (query.isBlank()) list else list.filter { it.name.contains(query.trim(), ignoreCase = true) }
+        list.sortedByDescending { it.key in s.pinned } // stable, so pinned keep the chosen order
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The main screen's folders, narrowed by its search box. */
+    val folders: StateFlow<List<Folder>?> = combine(allFolders, search, screen) { list, query, at ->
+        if (at != Screen.Home || query.isBlank()) list
+        else list?.filter { it.name.contains(query.trim(), ignoreCase = true) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Files of the open folder, or every file when "all files" is the main screen. */
     val media: StateFlow<List<MediaEntity>> = combine(indexed, view, screen, search) { all, v, at, query ->
         val s = v.settings
         val source = (all + v.hidden).filter { it.kind in kinds(s.filter) }
         val list = when {
-            at is Screen.Open && at.key.startsWith(VIRTUAL) -> source.filter { it.favoriteKey in v.favorites }
+            at is Screen.Open && at.key.startsWith(VIRTUAL) -> source.filter {
+                it.favoriteKey in v.favorites && (v.showExcluded || !s.excluded.excludes(it.folderKey))
+            }
             at is Screen.Open -> source.filter { it.folderKey == at.key }
             v.showExcluded -> source
             else -> source.filterNot { s.excluded.excludes(it.folderKey) }
         }.let { found ->
-            if (at == Screen.Home && query.isNotBlank()) {
+            if (query.isNotBlank()) {
                 found.filter { it.displayName.contains(query.trim(), ignoreCase = true) }
             } else found
         }
@@ -232,6 +251,22 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
         selection.value = selection.value.let { if (key in it) it - key else it + key }
     }
 
+    fun togglePin(keys: Set<String>) {
+        update { copy(pinned = if (pinned.containsAll(keys)) pinned - keys else pinned + keys) }
+        selection.value = emptySet()
+    }
+
+    /** Hiding is inside this app only; files are not touched. Subfolders are hidden too. */
+    fun hideFolders(keys: Set<String>) {
+        update { copy(excluded = excluded + keys) }
+        selection.value = emptySet()
+    }
+
+    fun unhideFolders(keys: Set<String>) {
+        update { copy(excluded = excluded.filterNot { mark -> keys.any { setOf(mark).excludes(it) } }.toSet()) }
+        selection.value = emptySet()
+    }
+
     private fun setFavorites(value: Set<String>) {
         favorites.value = value
         store.saveFavorites(value)
@@ -312,6 +347,12 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
             val parent = folder.relativePath.trimEnd('/').substringBeforeLast('/', "")
             val new = "${folder.volumeName}|" + (if (parent.isEmpty()) "" else "$parent/") + "$name/"
             setFavorites(favorites.value.map { if (it.startsWith(old)) new + it.removePrefix(old) else it }.toSet())
+            // Pins and hidden marks follow the folder too.
+            fun moved(keys: Set<String>) = keys.map {
+                val plain = it.replace('\u0000', '|')
+                if (plain.startsWith(old)) (new + plain.removePrefix(old)).replaceFirst('|', '\u0000') else it
+            }.toSet()
+            update { copy(pinned = moved(pinned), excluded = moved(excluded)) }
         }
         OpResult(if (ok) 1 else 0, if (ok) 0 else 1)
     }

@@ -47,6 +47,7 @@ data class FolderRow(
 
 @Dao
 interface MediaDao {
+    @Transaction
     @Query(
         """
         SELECT m.volumeName AS volumeName, m.relativePath AS relativePath,
@@ -62,14 +63,17 @@ interface MediaDao {
     )
     fun folders(kinds: List<Int>): Flow<List<FolderRow>>
 
+    @Transaction
     @Query("SELECT * FROM media WHERE visible = 1 ORDER BY dateModified DESC, mediaStoreId DESC")
     fun all(): Flow<List<MediaEntity>>
 
     @Upsert suspend fun upsert(rows: List<MediaEntity>)
 
+    @Transaction
     @Query("SELECT mediaStoreId FROM media WHERE volumeName = :volume AND kind = :kind")
     suspend fun ids(volume: String, kind: Int): List<Long>
 
+    @Transaction
     @Query("SELECT mediaStoreId FROM media WHERE volumeName = :volume AND kind = :kind AND visible = 1")
     suspend fun visibleIds(volume: String, kind: Int): List<Long>
 

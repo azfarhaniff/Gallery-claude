@@ -13,23 +13,14 @@ android {
         applicationId = "com.azfar.gallery"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
-    val personalKeystore = file("personal.keystore")
-    val personalSigningConfig = if (personalKeystore.exists()) {
-        signingConfigs.create("personal") {
-            storeFile = personalKeystore
-            storePassword = "android"
-            keyAlias = "personal"
-            keyPassword = "android"
-        }
-    } else null
     buildTypes {
-        debug { personalSigningConfig?.let { signingConfig = it } }
+        debug { }
         release {
-            signingConfig = personalSigningConfig ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("debug")
             isMinifyEnabled = false
         }
     }

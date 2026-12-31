@@ -62,6 +62,8 @@ fun Viewer(
     items: List<MediaEntity>,
     startKey: String,
     run: (BottomAction, List<MediaEntity>) -> Unit,
+    usesOtherPlayer: (MediaEntity) -> Boolean,
+    playElsewhere: (MediaEntity) -> Unit,
 ) {
     if (items.isEmpty()) {
         LaunchedEffect(Unit) { vm.viewing.value = null }
@@ -112,7 +114,10 @@ fun Viewer(
                 val size = if (sideways) Modifier.requiredSize(maxHeight, maxWidth) else Modifier.fillMaxSize()
                 Box(size.rotate(turn.toFloat())) {
                     if (current.isVideo) {
-                        VideoPage(vm, current, settings, page == pager.currentPage, close) { bars = !bars }
+                        VideoPage(
+                            vm, current, settings, page == pager.currentPage, close,
+                            external = if (usesOtherPlayer(current)) ({ playElsewhere(current) }) else null,
+                        ) { bars = !bars }
                     } else {
                         ImagePage(current, settings, close, onTap) { delta ->
                             rotations[current.key] = ((turn + delta) % 360 + 360) % 360
@@ -248,10 +253,11 @@ private fun VideoPage(
     settings: Settings,
     current: Boolean,
     onClose: () -> Unit,
+    external: (() -> Unit)?,
     onTap: () -> Unit,
 ) {
     val context = LocalContext.current
-    var started by remember(current) { mutableStateOf(current && settings.autoplay) }
+    var started by remember(current) { mutableStateOf(current && settings.autoplay && external == null) }
     val swipes = Modifier.verticalSwipes(
         context = context,
         brightness = settings.videoGestures,
@@ -260,7 +266,7 @@ private fun VideoPage(
         enabled = { true },
     )
     Box(Modifier.fillMaxSize().then(swipes), contentAlignment = Alignment.Center) {
-        if (started && current) {
+        if (started && current && external == null) {
             val player = remember(item.contentUri) {
                 ExoPlayer.Builder(context).build().apply {
                     setMediaItem(MediaItem.fromUri(item.contentUri))
@@ -291,7 +297,7 @@ private fun VideoPage(
                 contentDescription = item.displayName,
                 modifier = Modifier.fillMaxSize().clickable(onClick = onTap),
             )
-            IconButton({ started = true }, Modifier.size(72.dp).background(Color(0x99000000))) {
+            IconButton({ if (external != null) external() else started = true }, Modifier.size(72.dp).background(Color(0x99000000))) {
                 Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(48.dp), tint = Color.White)
             }
         }

@@ -2,6 +2,8 @@ package com.azfar.gallery.ui
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ComponentName
+import android.content.pm.PackageManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -10,6 +12,7 @@ import android.provider.MediaStore
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
+import com.azfar.gallery.data.INTERNAL_PLAYER
 import com.azfar.gallery.data.MediaEntity
 import java.io.File
 import java.text.SimpleDateFormat
@@ -65,6 +68,41 @@ fun setAs(context: Context, item: MediaEntity) = start(
         "Set as",
     ),
 )
+
+private fun playIntent(context: Context, item: MediaEntity) =
+    Intent(Intent.ACTION_VIEW).setDataAndType(shareable(context, item), item.mimeType)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
+/** Installed apps that can play this file, as component to label. */
+fun videoPlayers(context: Context, item: MediaEntity): List<Pair<String, String>> {
+    val packages = context.packageManager
+    @Suppress("DEPRECATION")
+    val found = packages.queryIntentActivities(playIntent(context, item), PackageManager.MATCH_DEFAULT_ONLY)
+    return found.filter { it.activityInfo.packageName != context.packageName }
+        .map {
+            ComponentName(it.activityInfo.packageName, it.activityInfo.name).flattenToString() to
+                it.loadLabel(packages).toString()
+        }
+        .sortedBy { it.second.lowercase() }
+}
+
+/** False if that app is gone or refuses the file. */
+fun playIn(context: Context, item: MediaEntity, component: String): Boolean = try {
+    context.startActivity(playIntent(context, item).setComponent(ComponentName.unflattenFromString(component)))
+    true
+} catch (e: ActivityNotFoundException) {
+    false
+} catch (e: SecurityException) {
+    false
+}
+
+fun appName(component: String, context: Context): String {
+    if (component == INTERNAL_PLAYER) return "Gallery player"
+    val name = ComponentName.unflattenFromString(component) ?: return component
+    return runCatching {
+        context.packageManager.getActivityInfo(name, 0).loadLabel(context.packageManager).toString()
+    }.getOrDefault(name.packageName)
+}
 
 fun openCamera(context: Context) = start(context, Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
 

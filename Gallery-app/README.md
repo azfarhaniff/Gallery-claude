@@ -3,15 +3,12 @@
 Offline, folder-first Android gallery. Kotlin, Compose, Room, MediaStore. Android 10+.
 
 ## Build the APK
-1. Create a **private** GitHub repository and upload the *contents* of this folder to its root.
-2. Check `.github/workflows/build.yml` is there. It is a hidden folder and uploads often skip it.
-   If missing: Add file > Create new file, type that path as the name, paste the contents.
-3. Actions tab > "Build APK" run > Artifacts > `gallery-apk`. Unzip and install.
+GitHub Actions tests and builds the app when `Gallery-app/` changes. Download the APK from the
+latest **Gallery App** release.
 
-`app/personal.keystore` is intentionally not checked in. If you keep a personal key there
-locally, debug and release builds use it; otherwise, builds use the local debug key. Neither key
-is for a store release. Also download the `room-schema` artifact and commit it as `app/schemas/`
-before ever changing the database, so a migration can be written.
+The release APK uses Android's debug signing key for testing and is not for Play Store distribution.
+Never publish a personal signing keystore or its password. Also download the `room-schema` artifact
+and commit it as `app/schemas/` before ever changing the database, so a migration can be written.
 
 ## Verification so far
 - 12 JVM tests (sync engine, queue, sorting, file names) pass.
@@ -23,6 +20,13 @@ before ever changing the database, so a migration can be written.
 - Viewer: swipe, zoom, rotate, video playback, bottom actions, gestures.
 - Delete, rename, copy, move, create folder, rename folder, share, edit, set as, properties, recycle bin.
 - Settings, export/import of favorites and settings.
+
+## New in 0.3.0
+- Fixed: crash when deleting many files or folders (large database reads are now transactional).
+- Separate column counts for the main page and for files. Pin folders. Search inside a folder.
+- Open videos with another app, remembered per format.
+- Hide folders (inside this app only; other apps still see them).
+- Copy/Move picker with thumbnails (or the simple list). Higher-contrast theme.
 
 ## Permissions
 Browsing needs only photo/video access. File changes, hidden items and the recycle bin ask for

@@ -5,6 +5,8 @@ import com.azfar.gallery.domain.SortBy
 import org.json.JSONArray
 import org.json.JSONObject
 
+const val INTERNAL_PLAYER = "internal"
+
 enum class MediaFilter(val label: String) { ALL("Images and videos"), IMAGES("Images only"), VIDEOS("Videos only") }
 
 enum class Rotation(val label: String) { SYSTEM("System setting"), DEVICE("Device rotation"), ASPECT("Media aspect ratio") }
@@ -25,6 +27,12 @@ data class Settings(
     val fileDescending: Boolean = true,
     val filter: MediaFilter = MediaFilter.ALL,
     val columns: Int = 2,
+    val fileColumns: Int = 4,
+    val pinned: Set<String> = emptySet(),
+    val otherVideoPlayer: Boolean = false,
+    /** Video format (MIME type) to app component, or INTERNAL_PLAYER. */
+    val players: Map<String, String> = emptyMap(),
+    val visualPicker: Boolean = true,
     val listView: Boolean = false,
     val showHidden: Boolean = false,
     val allFiles: Boolean = false,
@@ -37,7 +45,7 @@ data class Settings(
     val videoGestures: Boolean = true,
     val cropSquare: Boolean = true,
     val animateGifs: Boolean = false,
-    val roundedFolders: Boolean = false,
+    val roundedFolders: Boolean = true,
     val horizontalScroll: Boolean = false,
     val pullToRefresh: Boolean = true,
     val maxBrightness: Boolean = false,
@@ -65,12 +73,15 @@ data class Settings(
     fun toJson(): String = JSONObject().apply {
         put("folderSort", folderSort.name); put("folderDescending", folderDescending)
         put("fileSort", fileSort.name); put("fileDescending", fileDescending)
+        put("fileColumns", fileColumns); put("pinned", JSONArray(pinned.toList()))
+        put("otherVideoPlayer", otherVideoPlayer); put("players", JSONObject(players))
+        put("visualPicker", visualPicker)
         put("filter", filter.name); put("columns", columns); put("listView", listView)
         put("showHidden", showHidden); put("allFiles", allFiles); put("dateFormat", dateFormat.name)
         put("excluded", JSONArray(excluded.toList())); put("createdFolders", JSONArray(createdFolders.toList()))
         put("autoplay", autoplay); put("rememberPosition", rememberPosition); put("loop", loop)
         put("videoGestures", videoGestures); put("cropSquare", cropSquare); put("animateGifs", animateGifs)
-        put("roundedFolders", roundedFolders); put("horizontalScroll", horizontalScroll)
+        put("rounded", roundedFolders); put("horizontalScroll", horizontalScroll)
         put("pullToRefresh", pullToRefresh); put("maxBrightness", maxBrightness)
         put("blackBackground", blackBackground); put("hideSystemUi", hideSystemUi); put("tapSides", tapSides)
         put("brightnessGestures", brightnessGestures); put("swipeDownClose", swipeDownClose)
@@ -98,6 +109,12 @@ data class Settings(
                 filter = enumOr(j.optString("filter"), d.filter),
                 columns = j.optInt("columns", d.columns).coerceIn(1, 6),
                 listView = b("listView", d.listView),
+                fileColumns = j.optInt("fileColumns", d.fileColumns).coerceIn(1, 6),
+                pinned = strings("pinned") ?: d.pinned,
+                otherVideoPlayer = b("otherVideoPlayer", d.otherVideoPlayer),
+                players = j.optJSONObject("players")
+                    ?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } } ?: d.players,
+                visualPicker = b("visualPicker", d.visualPicker),
                 showHidden = b("showHidden", d.showHidden),
                 allFiles = b("allFiles", d.allFiles),
                 dateFormat = enumOr(j.optString("dateFormat"), d.dateFormat),
@@ -109,7 +126,7 @@ data class Settings(
                 videoGestures = b("videoGestures", d.videoGestures),
                 cropSquare = b("cropSquare", d.cropSquare),
                 animateGifs = b("animateGifs", d.animateGifs),
-                roundedFolders = b("roundedFolders", d.roundedFolders),
+                roundedFolders = b("rounded", d.roundedFolders),
                 horizontalScroll = b("horizontalScroll", d.horizontalScroll),
                 pullToRefresh = b("pullToRefresh", d.pullToRefresh),
                 maxBrightness = b("maxBrightness", d.maxBrightness),

@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +59,7 @@ private sealed interface Ask {
     data object ViewType : Ask
     data object Columns : Ask
     data object About : Ask
+    data class Player(val item: MediaEntity) : Ask
 }
 
 @Composable
@@ -66,9 +68,8 @@ fun GalleryScreen(vm: GalleryViewModel) {
     val scope = rememberCoroutineScope()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val screen by vm.screen.collectAsStateWithLifecycle()
-    val folders by vm.folders.collectAsStateWithLifecycle()
+    val allFolders by vm.allFolders.collectAsStateWithLifecycle()
     val media by vm.media.collectAsStateWithLifecycle()
-    val binItems by vm.bin.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
     val viewing by vm.viewing.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -86,6 +87,19 @@ fun GalleryScreen(vm: GalleryViewModel) {
             Build.VERSION.SDK_INT >= 30 -> ask = Ask.NeedAccess
             else -> writeLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
+    }
+
+    fun usesOtherPlayer(item: MediaEntity) = item.isVideo && settings.otherVideoPlayer &&
+        settings.players[item.mimeType] != INTERNAL_PLAYER
+
+    /** Opens the app remembered for this format, or asks which one. */
+    fun playElsewhere(item: MediaEntity) {
+        val saved = settings.players[item.mimeType]
+        if (saved == null || !playIn(context, item, saved)) ask = Ask.Player(item)
+    }
+
+    fun open(item: MediaEntity) {
+        if (usesOtherPlayer(item)) playElsewhere(item) else vm.viewing.value = item.key
     }
 
     fun run(action: BottomAction, items: List<MediaEntity>) {
@@ -116,10 +130,13 @@ fun GalleryScreen(vm: GalleryViewModel) {
             BackHandler { vm.go(Screen.Home) }
             SettingsScreen(vm, onNeedAccess = { guarded {} })
         } else {
-            Browser(vm, run = ::run, ask = { ask = it }, guarded = ::guarded)
+            Browser(vm, run = ::run, ask = { ask = it }, guarded = ::guarded, openItem = ::open)
         }
         if (viewing != null && screen != Screen.Bin) {
-            Viewer(vm, media, viewing!!, run = ::run)
+            Viewer(
+                vm, media, viewing!!, run = ::run,
+                usesOtherPlayer = ::usesOtherPlayer, playElsewhere = ::playElsewhere,
+            )
         }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth().statusBarsPadding().align(Alignment.TopCenter))
@@ -144,9 +161,29 @@ fun GalleryScreen(vm: GalleryViewModel) {
         is Ask.RenameFolder -> TextDialog("Rename folder", dialog.folder.name, FileNames::isValid, close) {
             vm.renameFolder(dialog.folder, it)
         }
-        is Ask.Transfer -> DestinationDialog(
-            if (dialog.move) "Move to" else "Copy to", folders.orEmpty(), settings.createdFolders, close,
-        ) { volume, path -> vm.transfer(dialog.items, volume, path, dialog.move) }
+        is Ask.Transfer -> {
+            val title = if (dialog.move) "Move to" else "Copy to"
+            val pickTarget = { volume: String, path: String -> vm.transfer(dialog.items, volume, path, dialog.move) }
+            if (settings.visualPicker) {
+                FolderPicker(title, allFolders.orEmpty(), settings, close, pickTarget)
+            } else {
+                DestinationDialog(title, allFolders.orEmpty(), settings.createdFolders, close, pickTarget)
+            }
+        }
+        is Ask.Player -> {
+            val apps = remember(dialog.item.key) { videoPlayers(context, dialog.item) }
+            val choices = apps + (INTERNAL_PLAYER to "Gallery player")
+            ChoiceDialog(
+                "Always open ${dialog.item.mimeType.substringAfter('/')} videos with",
+                choices, null, { it?.second.orEmpty() }, close,
+            ) { choice ->
+                if (choice != null) {
+                    vm.update { copy(players = players + (dialog.item.mimeType to choice.first)) }
+                    if (choice.first == INTERNAL_PLAYER) vm.viewing.value = dialog.item.key
+                    else if (!playIn(context, dialog.item, choice.first)) toast(context, "That app couldn't open it")
+                }
+            }
+        }
         is Ask.Info -> PropertiesDialog(dialog.items, settings.dateFormat.pattern, close)
         Ask.NewFolder -> TextDialog("New folder", "Pictures/", { FileNames.cleanPath(it) != null }, close) {
             vm.createFolder(FileNames.cleanPath(it)!!)
@@ -193,14 +230,20 @@ fun GalleryScreen(vm: GalleryViewModel) {
         Ask.ViewType -> ChoiceDialog(
             "Change view type", listOf(false, true), settings.listView, { if (it) "List" else "Grid" }, close,
         ) { vm.update { copy(listView = it) } }
-        Ask.Columns -> ChoiceDialog("Column count", (1..6).toList(), settings.columns, { "$it" }, close) {
-            vm.update { copy(columns = it) }
+        Ask.Columns -> {
+            val onFolders = screen == Screen.Home && !settings.allFiles
+            ChoiceDialog(
+                if (onFolders) "Columns on main screen" else "Columns for files",
+                (1..6).toList(), if (onFolders) settings.columns else settings.fileColumns, { "$it" }, close,
+            ) {
+                vm.update { if (onFolders) copy(columns = it) else copy(fileColumns = it) }
+            }
         }
         Ask.About -> AlertDialog(
             onDismissRequest = close,
             confirmButton = { TextButton(onClick = close) { Text("Close") } },
             title = { Text("Gallery") },
-            text = { Text("Version 0.2.0\nAn offline gallery. No account and no network access.") },
+            text = { Text("Version 0.3.0\nAn offline gallery. No account and no network access.") },
         )
     }
 }
@@ -212,6 +255,7 @@ private fun Browser(
     run: (BottomAction, List<MediaEntity>) -> Unit,
     ask: (Ask) -> Unit,
     guarded: (() -> Unit) -> Unit,
+    openItem: (MediaEntity) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -237,8 +281,12 @@ private fun Browser(
     val shown = if (screen == Screen.Bin) binItems else media
     val selected = shown.filter { it.key in selection }
 
-    BackHandler(enabled = selection.isNotEmpty() || screen != Screen.Home) {
-        if (selection.isNotEmpty()) vm.selection.value = emptySet() else vm.go(Screen.Home)
+    BackHandler(enabled = selection.isNotEmpty() || search.isNotEmpty() || screen != Screen.Home) {
+        when {
+            selection.isNotEmpty() -> vm.selection.value = emptySet()
+            search.isNotEmpty() -> vm.search.value = ""
+            else -> vm.go(Screen.Home)
+        }
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -280,10 +328,14 @@ private fun Browser(
                                 }
                                 entry("Copy files to") { withFolderFiles(BottomAction.COPY) }()
                                 entry("Move files to") { withFolderFiles(BottomAction.MOVE) }()
-                                entry("Exclude folder") {
-                                    vm.update { copy(excluded = excluded + chosen.map { it.key }) }
-                                    vm.selection.value = emptySet()
+                                val keys = chosen.map { it.key }.toSet()
+                                entry(if (settings.pinned.containsAll(keys)) "Unpin" else "Pin to top") {
+                                    vm.togglePin(keys)
                                 }()
+                                entry("Hide folder") { vm.hideFolders(keys) }()
+                                if (settings.excluded.isNotEmpty()) {
+                                    entry("Unhide folder") { vm.unhideFolders(keys) }()
+                                }
                                 entry("Properties") { withFolderFiles(BottomAction.INFO) }()
                             } else {
                                 if (selected.size == 1) entry("Rename") { run(BottomAction.RENAME, selected) }()
@@ -312,23 +364,24 @@ private fun Browser(
                 }
                 Overflow(vm, ask, guarded)
             }
-            else -> TopAppBar(
-                title = {
-                    Text(
-                        (screen as? Screen.Open)?.title ?: "Recycle bin",
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+            screen is Screen.Open -> SearchBar(
+                text = search,
+                hint = "Search in ${(screen as? Screen.Open)?.title.orEmpty()}",
+                onText = { vm.search.value = it },
+                leading = {
+                    IconButton({ vm.go(Screen.Home) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
+            ) { Overflow(vm, ask, guarded) }
+            else -> TopAppBar(
+                title = { Text("Recycle bin") },
                 navigationIcon = {
                     IconButton({ vm.go(Screen.Home) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 colors = barColors(),
                 actions = {
-                    if (screen == Screen.Bin) {
-                        if (binItems.isNotEmpty()) {
-                            TextButton({ guarded { ask(Ask.Delete(binItems, forever = true)) } }) { Text("Empty") }
-                        }
-                    } else Overflow(vm, ask, guarded)
+                    if (binItems.isNotEmpty()) {
+                        TextButton({ guarded { ask(Ask.Delete(binItems, forever = true)) } }) { Text("Empty") }
+                    }
                 },
             )
         }
@@ -352,9 +405,11 @@ private fun Browser(
                 showingFolders && list == null -> Centered { CircularProgressIndicator() }
                 showingFolders && list.isNullOrEmpty() && syncing -> Centered { CircularProgressIndicator() }
                 showingFolders && list.isNullOrEmpty() -> Empty("No folders to show.")
-                showingFolders -> Tiles(list.orEmpty(), { it.key }, settings, folderGrid) { folder ->
+                showingFolders -> Tiles(list.orEmpty(), { it.key }, settings, settings.columns, folderGrid) { folder ->
                     FolderTile(
                         folder, settings, folder.key in selection,
+                        pinned = folder.key in settings.pinned,
+                        hidden = folder.key in settings.excluded,
                         onClick = {
                             if (selection.isEmpty()) vm.go(Screen.Open(folder.key, folder.name))
                             else if (!folder.isVirtual) vm.toggle(folder.key)
@@ -363,11 +418,11 @@ private fun Browser(
                     )
                 }
                 shown.isEmpty() -> Empty("Nothing here.")
-                else -> Tiles(shown, { it.key }, settings, fileGrid) { item ->
+                else -> Tiles(shown, { it.key }, settings, settings.fileColumns, fileGrid) { item ->
                     FileTile(
                         item, settings, item.key in selection,
                         onClick = {
-                            if (selection.isEmpty() && screen != Screen.Bin) vm.viewing.value = item.key
+                            if (selection.isEmpty() && screen != Screen.Bin) openItem(item)
                             else vm.toggle(item.key)
                         },
                         onLongClick = { vm.toggle(item.key) },
@@ -397,13 +452,23 @@ private fun barColors() = TopAppBarDefaults.topAppBarColors(
 )
 
 @Composable
-private fun SearchBar(text: String, hint: String, onText: (String) -> Unit, actions: @Composable () -> Unit) {
+private fun SearchBar(
+    text: String,
+    hint: String,
+    onText: (String) -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    actions: @Composable () -> Unit,
+) {
     Surface(
         Modifier.statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
         shape = RoundedCornerShape(32.dp),
         color = AppBarSlate,
     ) {
-        Row(Modifier.padding(start = 20.dp, end = 4.dp).height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.padding(start = if (leading == null) 20.dp else 4.dp, end = 4.dp).height(56.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            leading?.invoke()
             BasicTextField(
                 value = text,
                 onValueChange = onText,
@@ -412,7 +477,7 @@ private fun SearchBar(text: String, hint: String, onText: (String) -> Unit, acti
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
                 cursorBrush = SolidColor(Color.White),
                 decorationBox = { field ->
-                    if (text.isEmpty()) Text(hint, color = Color(0xFF9A9CAB))
+                    if (text.isEmpty()) Text(hint, color = SecondaryText, maxLines = 1)
                     field()
                 },
             )
@@ -427,6 +492,7 @@ private fun Overflow(vm: GalleryViewModel, ask: (Ask) -> Unit, guarded: (() -> U
     val hidden by vm.tempHidden.collectAsStateWithLifecycle()
     val excluded by vm.tempExcluded.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     Box {
         IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, "More options") }
         DropdownMenu(open, { open = false }) {
@@ -436,14 +502,13 @@ private fun Overflow(vm: GalleryViewModel, ask: (Ask) -> Unit, guarded: (() -> U
             item("Sort by") { ask(Ask.Sort) }
             item("Filter media") { ask(Ask.Filter) }
             item("Change view type") { ask(Ask.ViewType) }
-            if (!settings.showHidden) {
-                item(if (hidden) "Stop showing hidden" else "Temporarily show hidden") {
-                    if (hidden) vm.showHidden(false) else guarded { vm.showHidden(true) }
-                }
+            item(if (excluded) "Stop showing hidden folders" else "Show hidden folders") {
+                if (!excluded && settings.excluded.isEmpty()) toast(context, "No hidden folders yet")
+                else vm.tempExcluded.value = !excluded
             }
-            if (settings.excluded.isNotEmpty()) {
-                item(if (excluded) "Stop showing excluded" else "Temporarily show excluded") {
-                    vm.tempExcluded.value = !excluded
+            if (!settings.showHidden) {
+                item(if (hidden) "Stop showing .nomedia files" else "Show .nomedia files") {
+                    if (hidden) vm.showHidden(false) else guarded { vm.showHidden(true) }
                 }
             }
             item("Create new folder") { guarded { ask(Ask.NewFolder) } }
@@ -462,14 +527,16 @@ private fun <T> Tiles(
     items: List<T>,
     key: (T) -> Any,
     settings: com.azfar.gallery.data.Settings,
+    columns: Int,
     state: LazyGridState,
     tile: @Composable (T) -> Unit,
 ) {
-    val gap = Arrangement.spacedBy(2.dp)
-    val padding = WindowInsets.navigationBars.asPaddingValues()
+    val gap = Arrangement.spacedBy(4.dp)
+    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val padding = PaddingValues(start = 4.dp, end = 4.dp, top = 4.dp, bottom = bottom + 4.dp)
     if (settings.horizontalScroll && !settings.listView) {
         LazyHorizontalGrid(
-            rows = GridCells.Fixed(settings.columns + 1),
+            rows = GridCells.Fixed(columns + 1),
             state = state,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding,
@@ -478,7 +545,7 @@ private fun <T> Tiles(
         ) { items(items, key = key) { tile(it) } }
     } else {
         LazyVerticalGrid(
-            columns = GridCells.Fixed(if (settings.listView) 1 else settings.columns),
+            columns = GridCells.Fixed(if (settings.listView) 1 else columns),
             state = state,
             modifier = Modifier.fillMaxSize(),
             contentPadding = padding,
@@ -490,15 +557,19 @@ private fun <T> Tiles(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FolderTile(
+internal fun FolderTile(
     folder: Folder,
     settings: com.azfar.gallery.data.Settings,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    pinned: Boolean = false,
+    hidden: Boolean = false,
+    subtitle: String? = null,
 ) {
     val card = !folder.isVirtual && folder.volumeName != MediaStore.VOLUME_EXTERNAL_PRIMARY
-    val count = "${folder.itemCount}" + if (card) " · SD/USB" else ""
+    val count = subtitle ?: ("${folder.itemCount}" + (if (card) " · SD/USB" else "") +
+        (if (hidden) " · Hidden" else ""))
     val click = Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
     if (settings.listView) {
         Row(click.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -507,22 +578,37 @@ private fun FolderTile(
                 if (selected) SelectedMark()
             }
             Column(Modifier.padding(start = 16.dp)) {
-                Text(folder.name)
-                Text(count, style = MaterialTheme.typography.bodySmall)
+                Text(folder.name, fontWeight = FontWeight.SemiBold)
+                Text(count, color = SecondaryText, style = MaterialTheme.typography.bodySmall)
+                if (pinned) Text("Pinned", color = Accent, style = MaterialTheme.typography.bodySmall)
             }
         }
         return
     }
-    val shape = if (settings.roundedFolders) RoundedCornerShape(16.dp) else RectangleShape
+    val shape = if (settings.roundedFolders) RoundedCornerShape(14.dp) else RectangleShape
     Box(Modifier.aspectRatio(1f).clip(shape).then(click)) {
         Thumbnail(folder.coverUri, folder.coverModified, "", settings)
         Column(
             Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xF0000000))))
                 .padding(start = 10.dp, end = 6.dp, top = 20.dp, bottom = 6.dp),
         ) {
-            Text(folder.name, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(count, color = Color.White, style = MaterialTheme.typography.bodySmall)
+            Text(
+                folder.name, color = Color.White, fontWeight = FontWeight.Bold,
+                maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                count, color = SecondaryText, style = MaterialTheme.typography.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (pinned) {
+            Icon(
+                painterResource(R.drawable.ic_pin), "Pinned",
+                Modifier.align(Alignment.TopStart).padding(6.dp)
+                    .background(AppBarSlate, RoundedCornerShape(8.dp)).padding(4.dp).size(16.dp),
+                tint = Color.White,
+            )
         }
         if (selected) SelectedMark()
     }
