@@ -1,0 +1,30 @@
+name: Build Gallery APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "Gallery-app/**"
+      - ".github/workflows/build-gallery-apk.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Test and build
+        working-directory: Gallery-app
+        run: ./gradlew testReleaseUnitTest assembleRelease --stacktrace
+      - uses: actions/upload-artifact@v6
+        with:
+          name: gallery-apk
+          path: Gallery-app/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
