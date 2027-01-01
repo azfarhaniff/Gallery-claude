@@ -1,4 +1,4 @@
-# Gallery
+# JustGallery
 
 Offline, folder-first Android gallery. Kotlin, Compose, Room, MediaStore. Android 10+.
 

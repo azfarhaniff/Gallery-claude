@@ -204,9 +204,9 @@ fun SettingsScreen(vm: GalleryViewModel, onNeedAccess: () -> Unit) {
                     cacheRound++
                 }
             }
-            Entry("Export favorites") { exportFavorites.launch("gallery-favorites.txt") }
+            Entry("Export favorites") { exportFavorites.launch("justgallery-favorites.txt") }
             Entry("Import favorites") { importFavorites.launch(arrayOf("*/*")) }
-            Entry("Export settings") { exportSettings.launch("gallery-settings.json") }
+            Entry("Export settings") { exportSettings.launch("justgallery-settings.json") }
             Entry("Import settings") { importSettings.launch(arrayOf("*/*")) }
         }
     }

@@ -190,7 +190,7 @@ fun GalleryScreen(vm: GalleryViewModel) {
         }
         Ask.NeedAccess -> ConfirmDialog(
             "All files access needed",
-            "To delete, move, rename or create folders, turn on \"All files access\" for Gallery, " +
+            "To delete, move, rename or create folders, turn on \"All files access\" for JustGallery, " +
                 "then come back and try again. Browsing works without it.",
             "Open settings", close,
         ) { allFilesSettings(context) }
@@ -242,8 +242,8 @@ fun GalleryScreen(vm: GalleryViewModel) {
         Ask.About -> AlertDialog(
             onDismissRequest = close,
             confirmButton = { TextButton(onClick = close) { Text("Close") } },
-            title = { Text("Gallery") },
-            text = { Text("Version 0.3.0\nAn offline gallery. No account and no network access.") },
+            title = { Text("JustGallery") },
+            text = { Text("Version 0.4.0\nAn offline gallery. No account and no network access.") },
         )
     }
 }

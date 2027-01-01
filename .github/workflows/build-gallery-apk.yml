@@ -51,6 +51,6 @@ jobs:
             echo "::notice::$TAG already exists. Raise versionName and versionCode for a new release."
             exit 0
           fi
-          cp Gallery-app/app/build/outputs/apk/release/*.apk "Gallery-$VERSION.apk"
+          cp Gallery-app/app/build/outputs/apk/release/*.apk "JustGallery-$VERSION.apk"
           if [ -n "$KEYSTORE_FILE" ]; then KEY="permanent release key"; else KEY="temporary debug key"; fi
-          gh release create "$TAG" "Gallery-$VERSION.apk" --target "$GITHUB_SHA" --title "Gallery App v$VERSION" --notes "Built automatically. Signed with a $KEY."
+          gh release create "$TAG" "JustGallery-$VERSION.apk" --target "$GITHUB_SHA" --title "JustGallery v$VERSION" --notes "Built automatically. Signed with a $KEY."
