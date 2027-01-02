@@ -119,7 +119,7 @@ class GalleryViewModel(app: Application) : AndroidViewModel(app) {
                 Folder(VIRTUAL, FAVORITES, favorite.size, cover.contentUri, cover.dateModified, favorite.sumOf { it.size })
             ) + list
         }
-        list.sortedByDescending { it.key in s.pinned } // stable, so pinned keep the chosen order
+        list.withPinnedFirst(s.pinned)
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** The main screen's folders, narrowed by its search box. */

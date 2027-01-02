@@ -28,6 +28,7 @@ data class Settings(
     val filter: MediaFilter = MediaFilter.ALL,
     val columns: Int = 2,
     val fileColumns: Int = 4,
+    /** Folder keys. Insertion order is the order they show in. */
     val pinned: Set<String> = emptySet(),
     val otherVideoPlayer: Boolean = false,
     /** Video format (MIME type) to app component, or INTERNAL_PLAYER. */

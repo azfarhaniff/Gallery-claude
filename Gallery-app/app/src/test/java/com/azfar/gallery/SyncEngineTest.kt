@@ -171,4 +171,19 @@ class SyncEngineTest {
         job.cancel()
         assertEquals(listOf(true, true), runs)
     }
+
+    @Test fun pinnedFoldersStayInPinOrder() {
+        fun folder(name: String, modified: Long) = Folder(V, "$name/", 1, "", modified)
+        val a = folder("A", 1)
+        val b = folder("B", 2)
+        val c = folder("C", 3)
+        val pinned = setOf(a.key) + b.key
+
+        val before = listOf(c, b, a).withPinnedFirst(pinned)
+        assertEquals(listOf("A", "B", "C"), before.map { it.name })
+
+        // B gets a newer file and sorts first, but its pinned place does not change.
+        val after = listOf(folder("B", 9), c, a).withPinnedFirst(pinned)
+        assertEquals(listOf("A", "B", "C"), after.map { it.name })
+    }
 }
